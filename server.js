@@ -26,7 +26,7 @@ function readyForState(peer,nowMs,metrics){
 const MAX_MESSAGES_PER_SEC = 50, MESSAGE_BURST = 100;
 const LOGIN_TIMEOUT_MS = 30000, MAX_CONNECTIONS_PER_IP = 4;
 const SOCKET_IDLE_TIMEOUT_MS = 25000; // Client sends input ~18 times/s or a ping every 5s.
-const VERSION='0.21.0', PULSE_COOLDOWN=16, PULSE_COST=10, DASH_COOLDOWN=8, DASH_DISTANCE=175;
+const VERSION='0.22.0', PULSE_COOLDOWN=16, PULSE_COST=10, DASH_COOLDOWN=8, DASH_DISTANCE=175;
 const MAX_BASES=5, BASE_RADIUS=610, BASE_SPACING=1260, MAX_BUILDINGS_PER_BASE=65;
 const MAX_WAVE_SPAWNS=36, WAVE_WARNING_SECONDS=10;
 const MAX_WORLD_ENEMIES=160, MAX_BASE_ENEMIES=32;
@@ -618,21 +618,37 @@ function createGame({records=[],world=null}={}) {
     const buildingsByBase=new Map(activeBases.map(c=>[c.id,[]]));
     for(const b of g.buildings)if(b.hp>0&&buildingsByBase.has(b.baseId))buildingsByBase.get(b.baseId).push(b);
     const livePlayers=[...g.players.values()].filter(p=>p.alive);
+    const playersByBase=new Map(activeBases.map(base=>[
+      base.id,livePlayers.filter(p=>distance(p,base)<=BASE_RADIUS)
+    ]));
+    // Searching a small pre-indexed collection is cheaper than sorting a new
+    // array of every building/player for every enemy, every 50 ms.
+    function nearestWithin(items,origin,radius,allowed=()=>true){
+      const radius2=radius*radius;
+      let selected=null,best2=radius2;
+      for(const item of items){
+        if(!allowed(item))continue;
+        const dx=item.x-origin.x,dy=item.y-origin.y,dist2=dx*dx+dy*dy;
+        if(dist2<best2){best2=dist2;selected=item;}
+      }
+      return selected;
+    }
     for(const e of g.enemies){
       if(pausedBases.has(e.baseId))continue;
       const targetCore=baseById.get(e.baseId||g.core?.id);if(!targetCore)continue;
       const baseBuildings=buildingsByBase.get(targetCore.id)||[];
-      // Combat is confined to the settlement assigned to this enemy.
-      const localPlayers=livePlayers.filter(p=>distance(p,targetCore)<=BASE_RADIUS);
-      const nearby=baseBuildings.filter(b=>distance(b,e)<RECIPES[b.type].size/2+39).sort((a,b)=>distance(a,e)-distance(b,e));
-      const nearestPlayer=localPlayers.filter(p=>distance(p,e)<32).sort((a,b)=>distance(a,e)-distance(b,e))[0];
-      if(nearby.length){
-        const b=nearby[0];if(now-e.lastAttack>.75){const damage=e.damage*(e.kind==='berserker'&&e.hp<e.maxHp*.5?1.6:1)*(e.kind==='sapper'&&b.type==='wall'?2:1)*(1-.09*(targetCore.tech?.armor||0));b.hp-=damage;targetCore.stats.damageTaken+=Math.round(damage);e.lastAttack=now;}
+      const localPlayers=playersByBase.get(targetCore.id)||[];
+      const nearby=nearestWithin(baseBuildings,e,100,b=>{
+        const reach=RECIPES[b.type].size/2+39;
+        const dx=b.x-e.x,dy=b.y-e.y;
+        return dx*dx+dy*dy<reach*reach;
+      });
+      const nearestPlayer=nearestWithin(localPlayers,e,32);
+      if(nearby){
+        const b=nearby;if(now-e.lastAttack>.75){const damage=e.damage*(e.kind==='berserker'&&e.hp<e.maxHp*.5?1.6:1)*(e.kind==='sapper'&&b.type==='wall'?2:1)*(1-.09*(targetCore.tech?.armor||0));b.hp-=damage;targetCore.stats.damageTaken+=Math.round(damage);e.lastAttack=now;}
       }else if(e.kind==='spitter'&&distance(e,targetCore)<255){
         if(now-e.lastAttack>=2.4){
-          const candidates=g.buildings.filter(b=>b.baseId===targetCore.id&&distance(e,b)<=305)
-            .sort((a,b)=>distance(e,a)-distance(e,b));
-          const victim=candidates[0]||targetCore;
+          const victim=nearestWithin(baseBuildings,e,305)||targetCore;
           const damage=e.damage*(1-.09*(targetCore.tech?.armor||0));victim.hp-=damage;targetCore.stats.damageTaken+=Math.round(damage);
           e.lastAttack=now;
           g.bullets.push({id:nextId(),baseId:e.baseId,x:e.x,y:e.y,tx:victim.x,ty:victim.y,kind:'acid',until:now+.4});
@@ -642,11 +658,11 @@ function createGame({records=[],world=null}={}) {
       }else{
         const special=e.kind==='raider'?'mine':e.kind==='sapper'?'wall':null;
         // Seek specialist targets only locally: distant generators should not make raiders ignore defenses.
-        const priority=special?baseBuildings.filter(b=>b.type===special&&distance(b,e)<460).sort((a,b)=>distance(a,e)-distance(b,e))[0]:null;
-        // Walls between the invader and beacon become meaningful obstacles instead of being bypassed.
-        const wall=baseBuildings.filter(b=>b.type==='wall'&&distance(b,e)<170&&
-          distance(b,targetCore)<distance(e,targetCore)+45).sort((a,b)=>distance(a,e)-distance(b,e))[0];
-        const player=localPlayers.filter(p=>distance(p,e)<160).sort((a,b)=>distance(a,e)-distance(b,e))[0];
+        const priority=special?nearestWithin(baseBuildings,e,460,b=>b.type===special):null;
+        // Walls between the invader and beacon remain meaningful obstacles.
+        const wall=nearestWithin(baseBuildings,e,170,b=>b.type==='wall'&&
+          distance(b,targetCore)<distance(e,targetCore)+45);
+        const player=nearestWithin(localPlayers,e,160);
         const target=priority||wall||player||targetCore;
         const dx=target.x-e.x,dy=target.y-e.y,len=Math.hypot(dx,dy)||1;
         const speed=e.speed*(e.slowUntil>now?.47:1)*(e.kind==='berserker'&&e.hp<e.maxHp*.5?1.75:1);
@@ -664,7 +680,9 @@ function createGame({records=[],world=null}={}) {
       for(const p of g.players.values())if(canManage(p,core)){p.gold+=18+cycle.wave*4;p.score+=100*cycle.wave;p.stats.bestWave=Math.max(p.stats.bestWave,cycle.wave);checkAchievements(p);}
       updateRecords();announce(`База «${core.ownerName}» отбила волну ${cycle.wave}!`);
     }
-    if(!g.primaryChanged)syncLegacyFromPrimary();
+    // Wave completion changes the canonical per-base cycles above. Publish their
+    // latest values to the legacy HUD fields, never overwrite a completed wave.
+    syncLegacyFromPrimary();
 
   }
   function snapshot(now,viewer=null,{includeResources=true}={}){const mine=viewer?bestBase(viewer):g.core;
