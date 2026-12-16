@@ -1,6 +1,6 @@
 {
   "name": "vornixo",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "private": true,
   "description": "Multiplayer browser-based survival and base defense",
   "main": "server.js",
@@ -14,7 +14,8 @@
     "soak:smoke": "node --test tests/endurance.test.cjs",
     "test:multibase": "node --test tests/multibase.test.cjs",
     "test:wave-budget": "node --test tests/wave-budget.test.cjs",
-    "test:combat": "node --test tests/combat-fairness.test.cjs"
+    "test:combat": "node --test tests/combat-fairness.test.cjs",
+    "test:waves": "node --test tests/wave-transition.test.cjs"
   },
   "engines": {
     "node": ">=22"
