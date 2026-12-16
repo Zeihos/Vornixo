@@ -11,7 +11,7 @@ function setup(twoBases=false){
     player.x=x;player.y=y;
     player.lastAction=-1000;player.lastBuild=-1000;
     const initial=game.g.buildings.filter(b=>b.type==='core').length;
-    for(const [dx,dy] of [[0,0],[54,0],[-54,0],[0,54],[0,-54]]){
+    for(const [dx,dy] of [[0,0],[54,0],[-54,0],[0,54],[0,-54],[108,0],[0,108],[-108,0],[54,54],[-54,-54],[162,0],[0,162]]){
       player.lastAction=-1000;player.lastBuild=-1000;
       game.action(player,{action:'build',build:'core',x:x+dx,y:y+dy},now);
       const cores=game.g.buildings.filter(b=>b.type==='core');
